@@ -215,7 +215,7 @@ const say=(w,place,size)=>({home:[`Three moves, one round. That is a real sessio
 /* ---------- Saved state: this phone first, private account copy when available ---------- */
 const KEY='lagom-v1',day=(d=new Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const gap=(a,b)=>Math.round((Date.parse(b+'T12:00Z')-Date.parse(a+'T12:00Z'))/864e5);
-const fresh=()=>({v:1,name:'',week:1,start:day(),log:[],energy:{},rested:{},asked:'',cap:2,cardio:'bike',warm:'bike',kg:{},extra:{},treats:{2:'',4:'',6:''},ok:false,sound:true,u:0});
+const fresh=()=>({v:1,name:'',week:1,start:day(),log:[],energy:{},rested:{},asked:'',cap:2,cardio:'bike',warm:'bike',kg:{},extra:{},shift:0,treats:{2:'',4:'',6:''},ok:false,sound:true,u:0});
 let S=fresh(),doc=null,tab='today',place=null,busy=false,again=false;
 try{S={...S,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch{}
 async function push(){if(!doc)return;if(busy){again=true;return}busy=true;try{await doc.set(JSON.parse(JSON.stringify(S)))}catch{}busy=false;if(again){again=false;push()}}
@@ -229,27 +229,36 @@ const keep=(m,kg)=>{const l=(S.kg[m]??=[]),d=day();if(l.at(-1)?.d===d)l.at(-1).k
 function hint(m){const l=(S.kg[m]||[]).filter(x=>x.d!==day()),a=l.at(-1),b=l.at(-2);if(!a)return'Start light. You can always add more.';return b&&a.kg===b.kg&&S.cap===2&&S.energy[day()]>0?`${a.kg} kg twice now. If it felt easy, try ${a.kg+STEP[m]}.`:`Last time: ${a.kg} kg`}
 function credit(){R.did++;const s=R.steps[R.i];if(s.m&&!R.ms.includes(s.m))R.ms.push(s.m);if(R.log&&STEP[s.m]&&R.kg[s.m]>0)keep(s.m,R.kg[s.m])}
 const safeText=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const inWeek=()=>S.log.filter(l=>l.w===S.week),moved=()=>S.log.filter(l=>l.p!=='rest');
-const planks=()=>S.week-1+(inWeek().length>1?1:0);
+/* The cabin is worked out fresh from the diary, so a session added to any past week counts.
+   Two sessions lay that week's plank; a single one carries over to the following week. */
+function progress(){
+ const weeks={},now=monday(day());for(const l of S.log)(weeks[monday(l.d)]??=[]).push(l);
+ let laid=0,cur=[];for(const w of Object.keys(weeks).sort()){if(w>=now)break;cur.push(...weeks[w]);if(cur.length>1){laid=Math.min(6,laid+1);cur=[]}}
+ if(laid>5)cur=[];cur=[...cur,...(weeks[now]||[])];
+ return{week:Math.min(6,laid+1),cur,planks:Math.min(6,laid+(cur.length>1?1:0))}}
+const inWeek=()=>progress().cur,moved=()=>S.log.filter(l=>l.p!=='rest');
+const planks=()=>progress().planks;
+/* which week's moves she is doing: the cabin week, or ahead of or behind it if she chose to */
+const level=()=>Math.max(1,Math.min(6,S.week+(S.shift||0)));
 const at=d=>new Date(d+'T12:00'),plus=(d,n)=>{const x=at(d);x.setDate(x.getDate()+n);return day(x)},monday=d=>plus(d,-((at(d).getDay()+6)%7)),named=d=>at(d).toLocaleDateString('en-GB',{weekday:'long'});
 /* A finished week hands over to the next one on the Monday after its last session */
-function roll(){const l=inWeek();if(l.length>1&&S.week<6&&monday(day())>monday(l.at(-1).d)){S.week++;S.start=day();place=null;save()}}
+function roll(){const w=progress().week;if(w!==S.week){S.week=w;place=null}}
 const PAW='<svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><ellipse cx="5" cy="11" rx="2.300" ry="3"/><ellipse cx="9.500" cy="6.500" rx="2.300" ry="3.200"/><ellipse cx="14.500" cy="6.500" rx="2.300" ry="3.200"/><ellipse cx="19" cy="11" rx="2.300" ry="3"/><path d="M12 11.500C15 11.500 18 15.500 17.500 18.200C17 20.600 14.500 20 12 20C9.500 20 7 20.600 6.500 18.200C6 15.500 9 11.500 12 11.500Z"/></svg>',MOON='<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M19 14.500A8 8 0 1 1 9.500 5A6.500 6.500 0 0 0 19 14.500Z" fill="currentColor"/></svg>';
 function weekStrip(){
- const d=day(),m=plus(monday(d),-7*back),l=back?S.log.filter(x=>x.d>=m&&x.d<=plus(m,6)):inWeek(),n=Math.min(2,l.length),end=!back&&S.week===6&&n>1;
+ const d=day(),m=plus(monday(d),-7*back),l=back?S.log.filter(x=>x.d>=m&&x.d<=plus(m,6)):inWeek(),n=Math.min(2,l.length),end=!back&&planks()>5;
  const cells=[0,1,2,3,4,5,6].map(i=>{const x=plus(m,i),mv=S.log.some(k=>k.d===x&&k.p!=='rest'),rs=!mv&&(S.rested[x]||S.log.some(k=>k.d===x)),c=mv?'mv':rs?'rs':'',w=`${named(x)}${x===d?', today':''}${mv?', moved':rs?', rested':''}`,does=x<=d?`data-day="${x}" aria-label="${w}. Tap to change"`:'';
   return`<button class="${c}${x===d?' now':''}" ${does||`disabled aria-label="${w}"`}><span>${named(x)[0]}</span><i>${mv?PAW:rs?MOON:at(x).getDate()}</i></button>`}).join('');
  /* everything she has done this week, any mix, newest last */
  const rows=l.map(x=>`<button class="job" data-view="${x.d}|${S.log.indexOf(x)}"><i>${x.p==='rest'?MOON:TICK}</i><span><b>${titled(x)}</b><span class="m">${x.p==='rest'?'Counts towards your plank':SIZES[x.s]+' session'}, ${x.d===d?'today':x.d<m?nice(x.d):named(x.d)}</span></span><u>View</u></button>`).join(''),k=moved().filter(x=>l.includes(x)).length;
  const ex=Object.keys(S.extra).filter(x=>x>=m&&x<=plus(m,6)).sort().map(x=>x===d?'today':named(x));
- return`<div class="wk"><div class="nav"><button data-back="1" aria-label="Earlier week" ${back>25?'disabled':''}>${CH('M9 1L2 8L9 15')}</button><span>${nice(m)} to ${nice(plus(m,6))}</span><button data-back="-1" aria-label="Later week" ${back?'':'disabled'}>${CH('M1 1L8 8L1 15')}</button></div><div class="days">${cells}</div><div class="row"><h3>${back?(back===1?'Last week':`${back} weeks ago`):end?'All six weeks done':'This week'}</h3><span class="m">${k?`${k} session${k>1?'s':''}`:''}</span></div>${rows?`<div>${rows}</div>`:''}<p class="m">${back?(l.length?'':'No sessions logged.')+' Tap a day to change it.':end?'Your cabin’s finished. Keep going as long as you like.':n>1?'Plank laid. Anything more is a bonus, and the next week opens on Monday.':n?'One more of anything lays this week’s plank.':'Two sessions of any kind lay a plank.'}${ex.length?` Stretched ${ex.join(', ')}.`:''}</p></div>`}
+ return`<div class="wk"><div class="nav"><button data-back="1" aria-label="Earlier week" ${back>25?'disabled':''}>${CH('M9 1L2 8L9 15')}</button><span>${nice(m)} to ${nice(plus(m,6))}</span><button data-back="-1" aria-label="Later week" ${back?'':'disabled'}>${CH('M1 1L8 8L1 15')}</button></div><div class="days">${cells}</div><div class="row"><h3>${back?(back===1?'Last week':`${back} weeks ago`):end?'All six weeks done':'This week'}</h3><span class="m">${k?`${k} session${k>1?'s':''}`:''}</span></div>${rows?`<div>${rows}</div>`:''}<p class="m">${back?(l.length?'':'No sessions logged. ')+'Tap a day to add one. Two in a week count towards your cabin.':end?'Your cabin’s finished. Keep going as long as you like.':n>1?'Plank laid. Anything more is a bonus, and the next week opens on Monday.':n?'One more of anything lays this week’s plank.':'Two sessions of any kind lay a plank.'}${ex.length?` Stretched ${ex.join(', ')}.`:''}</p></div>`}
 const TICK='<svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"><path d="M3 10.500L8 15.500L17 5" fill="none" stroke="currentColor" stroke-width="3"/></svg>';
 const titled=x=>x.p==='rest'?'Wise rest':isS(x.p)?`Strength: ${x.p}`:'Cardio'+(x.p==='pool'?': pool':x.c?': '+CARDIO.find(c=>c[0]===x.c)[1].toLowerCase():'');
 /* Mark a session done by hand */
 let add=null,more=false,back=0;
 function dayDlg(x){
  const here=S.log.filter(k=>k.d===x),mv=here.some(k=>k.p!=='rest'),rs=S.rested[x]||here.some(k=>k.p==='rest');
- modal(`<div class="pad col"><div><h2>${x===day()?'Today':named(x)}</h2><p class="m">${nice(x)}${mv?'':rs?'. Rest day':'. Nothing here yet'}</p></div>${mv?`<div>${here.filter(k=>k.p!=='rest').map(k=>`<button class="job" data-view="${k.d}|${S.log.indexOf(k)}"><i>${TICK}</i><span><b>${titled(k)}</b><span class="m">${SIZES[k.s]} session</span></span><u>View</u></button>`).join('')}</div>`:`<button class="cta" data-restday="${x}">${rs?'Not a rest day after all':'Make it a rest day'} ${rs?'':MOON}</button>`}${x>=monday(S.start)?`<button class="cta b" data-logday="${x}">${mv?'Add another session':'Add a session I did'} ${ARROW}</button>`:''}<button class="txt" data-close>Close</button></div>`)}
+ modal(`<div class="pad col"><div><h2>${x===day()?'Today':named(x)}</h2><p class="m">${nice(x)}${mv?'':rs?'. Rest day':'. Nothing here yet'}</p></div>${mv?`<div>${here.filter(k=>k.p!=='rest').map(k=>`<button class="job" data-view="${k.d}|${S.log.indexOf(k)}"><i>${TICK}</i><span><b>${titled(k)}</b><span class="m">${SIZES[k.s]} session</span></span><u>View</u></button>`).join('')}</div>`:`<button class="cta" data-restday="${x}">${rs?'Not a rest day after all':'Make it a rest day'} ${rs?'':MOON}</button>`}${true?`<button class="cta b" data-logday="${x}">${mv?'Add another session':'Add a session I did'} ${ARROW}</button>`:''}<button class="txt" data-close>Close</button></div>`)}
 function logDlg(){
  const seg=(k,l)=>`<div class="seg">${l.map(([v,t])=>`<button data-set="${k}|${v}" aria-pressed="${String(add[k])===String(v)}">${t}</button>`).join('')}</div>`,on=add.d===day()?'today':`on ${named(add.d)}`;
  modal(`<div class="pad col"><div><h2>What did you do ${on}?</h2><p class="m">${nice(add.d)}</p></div><div class="col" style="gap:8px"><h3>Strength</h3>${seg('p',PLACES)}<h3>Cardio</h3>${seg('p',CARDIO)}</div><div class="col" style="gap:8px"><h3>How much?</h3>${seg('s',SIZES.map((t,i)=>[i,t]))}</div><button class="cta" data-addlog>Add it ${ARROW}</button><button class="txt" data-close>Cancel</button></div>`)}
@@ -262,7 +271,7 @@ function best(){const l=inWeek().filter(x=>x.p!=='rest');return l.length&&['home
 /* ---------- Screens ---------- */
 function today(){
  const d=day(),e=S.energy[d],last=moved().at(-1),did=last?.d===d,rest=last&&gap(last.d,d)===1,off=!did&&S.rested[d],ask=last&&last.d!==d&&S.asked!==last.d;
- place??=best();const size=Math.min(e??1,S.cap),b=build(S.week,place,size),glow=[.08,.45,.95][e??1],strip=[.22,.65,1][e??1],n=inWeek().length;
+ place??=best();const size=Math.min(e??1,S.cap),b=build(level(),place,size),glow=[.08,.45,.95][e??1],strip=[.22,.65,1][e??1],n=inWeek().length;
  const hero=`<div class="hero"><div class="g" style="inset:0;background:linear-gradient(180deg,#171310e0,#1713106b 42%,#17131018 62%)"></div><div class="g" style="top:20px;height:180px;background:linear-gradient(0deg,#ffb25cbf,#ffb25c00);opacity:${glow}"></div>
  <svg viewBox="0 40 390 230" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><path d="M226 86H480V204H226Z" fill="#1F3234"/><circle cx="282" cy="118" r="13" fill="#F6EDDF"/><path d="M226 186Q290 166 390 184H480V204H226Z" fill="#C9D3CF"/><g fill="#0E1A1B"><path d="M248 124L266 190H230Z"/><path d="M322 112L344 190H300Z"/><path d="M364 96L390 192H338Z"/></g><path d="M480 86H226V204H480" fill="none" stroke="#120E0B" stroke-width="7"/><path d="M-90 240H480V247H-90Z" fill="#F4CB95"/><path d="M-90 247H480V262H-90Z" fill="#D29A5E"/><path d="M-90 262H480V318H-90Z" fill="#26170E"/><path d="M-90 318H480V325H-90Z" fill="#E9BC83"/><path d="M-90 325H480V342H-90Z" fill="#BC8449"/><path d="M-90 342H480V384H-90Z" fill="#1F130B"/><defs><linearGradient id="lg" x2="0" y2="1"><stop stop-color="#ffbe69"/><stop offset="1" stop-color="#ffa046" stop-opacity="0"/></linearGradient></defs><g fill="url(#lg)" opacity="${strip}"><path d="M-90 262H480V312H-90Z"/><path d="M-90 342H480V384H-90Z"/></g><path d="M48 188H104L97 240H55Z" fill="#DDAA6E"/><path d="M62 188L65 240M76 188V240M90 188L87 240" stroke="#A8713B" stroke-width="2"/><path d="M49 199H103M53 226H99" stroke="#171310" stroke-width="5"/><path d="M52 188C56 150 96 150 100 188" fill="none" stroke="#171310" stroke-width="4"/><path d="M84 196L122 148" stroke="#F4CB95" stroke-width="6"/>${!ask&&!more&&(did||off)?curl:'<path d="M132 226H206V240H132Z" fill="#F6EDDF"/><path d="M138 213H200V226H138Z" fill="#6E7B66"/>'}</svg>
  <div class="over row">${LOGO}<span>Week ${S.week} of 6</span></div></div>`;
@@ -274,15 +283,15 @@ function today(){
  <div class="seg four">${(isS(place)?[['home','Home'],['gym','Gym']]:CARDIO).map(([k,t])=>`<button data-go-to="${k}" aria-pressed="${k===(place==='bike'?S.cardio:place)}">${t}</button>`).join('')}</div>
  ${(l=>`<div class="wood live" style="height:190px" ${l[1]?`data-cycle="${l.join()}"`:''}>${pic(l[0])}${l[1]?`<span class="cap">${M[l[0]].name}</span>`:''}</div>`)(isS(place)?[...new Set(b.steps.filter(x=>x.m).map(x=>x.m))]:[place==='pool'?'swim':S.cardio])}
  ${place==='gym'?`<div><p class="m">Warm up on</p><div class="tabs">${CARDIO.slice(0,3).map(([k,t])=>`<button data-warm="${k}" aria-pressed="${k===S.warm}">${t}</button>`).join('')}</div></div>`:''}
- <div class="row" style="align-items:flex-start"><div><h2>${SIZES[size]} session</h2><p class="m">${say(S.week,place,size)}</p>${e!=null&&S.cap<e?'<p class="m">Kept smaller after last time.</p>':''}</div><div class="big">${b.mins}<small> min</small></div></div>
+ <div class="row" style="align-items:flex-start"><div><h2>${SIZES[size]} session</h2><p class="m">${say(level(),place,size)}${S.shift?` Week ${level()} moves.`:''}</p>${e!=null&&S.cap<e?'<p class="m">Kept smaller after last time.</p>':''}</div><div class="big">${b.mins}<small> min</small></div></div>
  <button class="cta" data-start ${e==null?'disabled':''}>${e==null?'Pick your energy first':'Start when ready'} ${ARROW}</button>
  ${did||off?'':`<button class="txt" ${e===0?'data-wise':'data-rested'}>Rest today instead</button>`}`;
  return hero+`<div class="pad col">${weekStrip()}${body}</div>`;
 }
 function plan(){
  const used=[...new Set([...WEEKS.flatMap(w=>w[1]),...GYM.flat(),'plank','birddog','bike','rower','tread','swim','calf','ham','hip'])],swap=[...new Set(used.map(k=>M[k].e).filter(Boolean))],cards=l=>`<div class="moves">${l.map(k=>`<button data-move="${k}"><div class="wood">${pic(k,M[k].d*.3)}</div><span>${M[k].name}</span></button>`).join('')}</div>`;
- return`<div class="pad col"><div class="row">${LOGO}<span>Week ${S.week} of 6</span></div><h1>Do what suits you</h1><p class="m">Any mix of strength and cardio, as often as you like. Two sessions lay that week’s plank. Weeks run Monday to Sunday, and if one gets away from you, it simply waits.</p>
- <div>${WEEKS.map(([t,mv,c],i)=>`<details ${i+1===S.week?'open':''}><summary><span>${i+1}. ${t}</span><span class="m">${i+1<=planks()?'Done':i+1===S.week?'Now':''}</span></summary><div><p><b>Strength at home:</b> ${mv.map(m=>M[m].name.toLowerCase()).join(', ')}. ${ON(i+1)} seconds on, ${OFF(i+1)} off. ${mv.some(m=>M[m].w)?'Light weights or water bottles.':'No equipment, just floor space.'}</p><p><b>Strength at the gym:</b> cardio warm-up, ${[...GYM[i],...CORE(i+1)].map(m=>M[m].name.toLowerCase()).join(', ')}. ${i>3?12:10} reps, stopping with two or three left in you.</p><p><b>Cardio:</b> bike, rower, treadmill or pool, ${c[1]} to ${c[2]} minutes.</p><button class="cta b" data-try="${i+1}">Preview home session ${ARROW}</button></div></details>`).join('')}</div>
+ return`<div class="pad col"><div class="row">${LOGO}<span>Week ${S.week} of 6</span></div><h1>Do what suits you</h1><p class="m">Any mix of strength and cardio, as often as you like. Two sessions lay that week’s plank. Weeks run Monday to Sunday, and if one gets away from you, it simply waits.</p><p class="m">Too easy or too much? Open any week below and switch to its moves. Your cabin carries on as normal.</p>
+ <div>${WEEKS.map(([t,mv,c],i)=>`<details ${i+1===level()?'open':''}><summary><span>${i+1}. ${t}</span><span class="m">${i+1===level()?'Doing now':i+1<=planks()?'Done':''}</span></summary><div><p><b>Strength at home:</b> ${mv.map(m=>M[m].name.toLowerCase()).join(', ')}. ${ON(i+1)} seconds on, ${OFF(i+1)} off. ${mv.some(m=>M[m].w)?'Light weights or water bottles.':'No equipment, just floor space.'}</p><p><b>Strength at the gym:</b> cardio warm-up, ${[...GYM[i],...CORE(i+1)].map(m=>M[m].name.toLowerCase()).join(', ')}. ${i>3?12:10} reps, stopping with two or three left in you.</p><p><b>Cardio:</b> bike, rower, treadmill or pool, ${c[1]} to ${c[2]} minutes.</p>${i+1===level()?'':`<button class="cta" data-level="${i+1}">Switch to these moves ${ARROW}</button>`}<button class="cta b" data-try="${i+1}">Preview home session ${ARROW}</button></div></details>`).join('')}</div>
  <h2>Every move</h2>${cards(used)}<h2>Easier swaps</h2>${cards(swap)}
  <button class="txt" data-name>Change my name</button><button class="txt" data-safe>Staying safe</button><button class="txt" data-sound>Sound is ${S.sound?'on':'off'}</button><button class="txt" data-reset>Start the six weeks again</button></div>`;
 }
@@ -294,7 +303,7 @@ function cabin(){
  <h3>Your energy</h3>${has?'':'<p class="m">Your first check-in will show here.</p>'}<div class="bars">${W.map(x=>{const k=day(x),e=S.energy[k],mv=S.log.some(l=>l.d===k&&l.p!=='rest'),r=S.rested[k]||S.log.some(l=>l.d===k&&l.p==='rest');return`<div><i style="height:${e==null?(mv||r?34:4):[30,58,92][e]}px;background:${mv?'#E8B67C':r?'#8C9A82':'#5B4532'}"></i>${x.toLocaleDateString('en-GB',{weekday:'narrow'})}</div>`}).join('')}</div><div class="key"><span><i style="background:#E8B67C"></i>Moved</span><span><i style="background:#8C9A82"></i>Rested well</span><span><i style="background:#5B4532"></i>Everyday</span></div>
  ${strong()}<h3 class="hr">Your treats</h3>${[2,4,6].map(w=>`<label for="treat${w}"><span>${n>=w?'Earned':'Week '+w}</span><input id="treat${w}" data-treat="${w}" maxlength="60" autocomplete="off" placeholder="Something you’d love"></label>`).join('')}</div>`;
 }
-function draw(top){app.innerHTML={today,plan,cabin}[tab]();document.querySelectorAll('[data-treat]').forEach(i=>i.value=S.treats[i.dataset.treat]||'');document.querySelectorAll('nav button').forEach(b=>b.dataset.go===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));if(top)scrollTo(0,0);if(play.hidden)alive()}
+function draw(top){roll();app.innerHTML={today,plan,cabin}[tab]();document.querySelectorAll('[data-treat]').forEach(i=>i.value=S.treats[i.dataset.treat]||'');document.querySelectorAll('nav button').forEach(b=>b.dataset.go===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));if(top)scrollTo(0,0);if(play.hidden)alive()}
 
 /* ---------- Player ---------- */
 const scene=o=>o.place==='pool'?'swim':o.place==='bike'?S.cardio:o.place==='gym'?'press':o.stretch?'calf':'smarch';
@@ -349,6 +358,7 @@ document.addEventListener('click',ev=>{
  else if(a.lift)lift(a.lift);
  else if(a.del){const[m,d2]=a.del.split('|');S.kg[m]=S.kg[m].filter(x=>x.d!==d2);if(!S.kg[m].length)delete S.kg[m];save();draw();S.kg[m]?lift(m):dlg.close()}
  else if(a.e!=null){S.energy[d]=+a.e;save();draw()}
+ else if(a.level){S.shift=+a.level-S.week;save();tab='today';more=true;draw(true)}
  else if('more'in a){more=true;draw()}
  else if(a.group){place=a.group==='S'?lastS:lastC;draw()}
  else if(a.goTo){const k=a.goTo;if(isS(k))place=lastS=k;else if(k==='pool')place=lastC=k;else{place=lastC='bike';S.cardio=k;save()}draw()}
@@ -362,7 +372,7 @@ document.addEventListener('click',ev=>{
  else if('addlog'in a){const before=planks();S.log.push({d:add.d,w:S.week,p:isS(add.p)||add.p==='pool'?add.p:'bike',s:add.s,m:[],c:isS(add.p)||add.p==='pool'?'':add.p});delete S.rested[add.d];S.log.sort((x,y)=>x.d<y.d?-1:x.d>y.d?1:0);place=null;save();draw(true);planks()>before?modal(`${site(planks(),'0 120 390 276')}<div class="pad col"><h2>You laid a plank</h2><p>That’s ${planks()} of 6. ${JOB[planks()]}.</p><button class="cta" data-close>Lovely</button></div>`):dlg.close()}
  else if(a.unlog){const x=S.log[+a.unlog];S.log.splice(+a.unlog,1);if(x.p==='rest')delete S.rested[x.d];place=null;save();draw();dlg.close()}
  else if(a.after!=null){S.asked=moved().at(-1).d;const was=moved().at(-1).s;S.cap=a.after==='2'?Math.max(0,was-1):a.after==='1'?was:2;save();draw(true)}
- else if('start'in a){const size=Math.min(S.energy[d],S.cap);open({...build(S.week,place,size),place,size,log:true,title:SIZES[size]+' session'})}
+ else if('start'in a){const size=Math.min(S.energy[d],S.cap);open({...build(level(),place,size),place,size,log:true,title:SIZES[size]+' session'})}
  else if('wise'in a){if(!inWeek().some(l=>l.p==='rest'))S.log.push({d,w:S.week,p:'rest',s:0});S.rested[d]=1;save();draw(true)}
  else if('rested'in a){S.rested[d]=1;save();draw()}
  else if('stretch'in a)stretch();
